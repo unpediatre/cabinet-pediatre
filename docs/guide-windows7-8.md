@@ -24,7 +24,9 @@ voit immédiatement, et inversement.
 - [ ] Double-cliquez l'installeur. Si Windows affiche un écran bleu
       « Windows a protégé votre ordinateur » (application non signée),
       cliquez **« Informations complémentaires »** puis **« Exécuter quand même »**.
-- [ ] Répondez **o** à la question du pare-feu et acceptez la fenêtre
+- [ ] Suivez l'assistant d'installation : accueil, **dossier d'installation**
+      (chemin affiché, modifiable par **Parcourir…**), raccourcis, puis
+      cochez la règle de pare-feu (poste du médecin) et acceptez la fenêtre
       d'autorisation Windows (réseaux **privés** uniquement).
 - [ ] L'application s'ouvre dans **sa propre fenêtre** si Edge ou Chrome est
       installé (mode application, sans onglets) ; sinon elle s'ouvre dans le
@@ -41,8 +43,8 @@ voit immédiatement, et inversement.
 
 ## Étape 2 — Sur l'ordinateur de la secrétaire
 
-- [ ] Double-cliquez le même installeur (répondez **N** à la question du
-      pare-feu : elle ne concerne que le poste du médecin).
+- [ ] Double-cliquez le même installeur et suivez l'assistant
+      (ne cochez pas la règle de pare-feu : elle ne concerne que le poste du médecin).
 - [ ] L'application s'ouvre dans sa propre fenêtre (Edge/Chrome) ou dans le
       navigateur ; laissez la fenêtre noire ouverte, réduite.
 - [ ] Cliquez **🔄 Multiposte**, section « Sur l'ordinateur de la secrétaire ».
@@ -149,3 +151,30 @@ récents, sans protection de Microsoft.
 - Limite : liste de janvier 2024, sans prix (liste CNAM séparée).
   Vérifiez toujours la notice ; la prescription reste sous la
   responsabilité du médecin.
+
+## L'assistant d'installation et les mises à jour (version 1.4.0)
+
+L'installateur est un **assistant graphique en étapes** :
+
+1. **Accueil** : version installée et présentation. Si Cabinet Pédiatrie
+   est déjà installé, l'assistant le détecte et annonce une **mise à jour**
+   (« de la version X vers la version Y, vos données sont conservées »).
+2. **Dossier d'installation** : le chemin est affiché et modifiable
+   (bouton **Parcourir…**). Par défaut, dans votre dossier utilisateur
+   (`%LOCALAPPDATA%\Programs\CabinetPediatrie`) : aucun droit
+   administrateur requis. En mise à jour, le dossier existant est repris
+   automatiquement.
+3. **Options** : raccourcis bureau et menu Démarrer, règle de pare-feu
+   (poste du médecin uniquement).
+4. **Terminé** : lancement immédiat proposé.
+
+**Mise à jour** : relancez simplement le nouvel installateur. Il détecte
+l'installation existante, remplace **seul le programme** et conserve
+données patients, réglages, mots de passe et appairage multiposte.
+Si l'application est ouverte, l'assistant demande de la fermer avant de
+continuer (vérifiez qu'aucune synchronisation secrétaire n'est en cours).
+
+**Désinstallation** : par les Paramètres Windows (Applications) ou
+`Desinstaller.exe` dans le dossier d'installation. Les données sont
+conservées par défaut ; leur suppression définitive n'a lieu que si vous
+cochez explicitement la case prévue.
