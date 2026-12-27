@@ -22,9 +22,9 @@ jobs:
           cd ios/CabinetPediatrie/Assets.xcassets/AppIcon.appiconset
           for spec in "20 2" "20 3" "29 2" "29 3" "40 2" "40 3" "60 2" "60 3"; do
             set -- $spec; px=$(( $1 * $2 ))
-            rsvg-convert -w $px -h $px ../../../../icon.svg -o "icon-$1@$2x.png"
+            rsvg-convert -w $px -h $px ../../../icon.svg -o "icon-$1@$2x.png"
           done
-          rsvg-convert -w 1024 -h 1024 ../../../../icon.svg -o icon-1024.png
+          rsvg-convert -w 1024 -h 1024 ../../../icon.svg -o icon-1024.png
           ls -l
 
       - name: Générer le projet Xcode
