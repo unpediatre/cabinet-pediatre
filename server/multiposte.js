@@ -201,7 +201,21 @@
   function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
 
   function buildUI() {
-    badge = el('<button type="button" style="position:fixed;left:14px;bottom:14px;z-index:9600;' +
+    // Indicateur en bas à DROITE : la navigation (barre latérale médecin,
+    // dont « Espace secrétaire » en bas, et onglets secrétaire en haut) reste
+    // toujours visible et cliquable. Espace réservé en bas du contenu pour
+    // que l'indicateur ne recouvre pas non plus les boutons des écrans.
+    var reserve = document.createElement('style');
+    reserve.textContent =
+      '.main{padding-bottom:92px !important}' +
+      '.sec-content{padding-bottom:92px !important}' +
+      '.sidebar{padding-bottom:24px}' +
+      '.toast{bottom:72px !important;pointer-events:none}.toast.show{pointer-events:auto}' +
+      '@media (max-width:768px){#mpBadge{right:10px;bottom:10px;padding:8px 10px;font-size:11px;max-width:148px !important}}';
+    document.head.appendChild(reserve);
+    badge = el('<button type="button" id="mpBadge" title="État de la synchronisation du cabinet — cliquer pour le panneau Multiposte" ' +
+      'style="position:fixed;right:14px;bottom:14px;left:auto;z-index:9600;max-width:min(340px,calc(100vw - 28px));' +
+      'box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;' +
       'background:#123a40;color:#fff;border:0;border-radius:999px;padding:9px 14px;font:600 13px Inter,sans-serif;' +
       'box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer">🔄 Multiposte</button>');
     badge.onclick = openPanel;
