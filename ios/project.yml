@@ -1,0 +1,28 @@
+name: CabinetPediatrie
+options:
+  bundleIdPrefix: tn.drmhiri
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+targets:
+  CabinetPediatrie:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - CabinetPediatrie
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tn.drmhiri.cabinet
+        PRODUCT_NAME: CabinetPediatrie
+        INFOPLIST_KEY_CFBundleDisplayName: "Cabinet Pédiatrie"
+        INFOPLIST_KEY_UILaunchStoryboardName: ""
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
