@@ -1,0 +1,19 @@
+# Binaires et installateurs (publiés en Releases, pas dans le code)
+*.exe
+*.apk
+*.zip
+*.dmg
+*.syso
+*.ico
+*.keystore
+
+# Données locales : jamais de données patients dans le dépôt
+cabinet-data.json
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
+
+# Outils
+toolchain/
+build/
+__pycache__/
+.DS_Store

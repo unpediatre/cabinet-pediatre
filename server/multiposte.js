@@ -1,0 +1,377 @@
+/* Cabinet Pédiatrie — couche multiposte (réseau local du cabinet).
+   S'ajoute à l'app monoposte sans la modifier : intercepte LS.setItem,
+   synchronise avec le serveur du poste médecin, file d'attente hors-ligne. */
+(function () {
+  'use strict';
+  var SYNC_KEYS = ['pediavax_patients','mhiri_rdv','mhiri_rappels','mhiri_conges',
+    'pediavax_jardins','pediavax_cliniques','cnam_patients','cnam_consultations',
+    'cnam_archives','cnam_params','cp_auth'];
+  var CNAM_KEYS = ['cnam_patients','cnam_consultations','cnam_archives','cnam_params'];
+  var cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem('mp_config') || '{}'); } catch (e) {}
+  // cfg: {mode:'local'|'client', server:'http://192.168.1.10:8765', deviceToken, role}
+  var revs = {};
+  try { revs = JSON.parse(localStorage.getItem('mp_revs') || '{}'); } catch (e) {}
+  var snapshots = {}; // dernier état synchronisé, pour détecter les suppressions
+  try { snapshots = JSON.parse(localStorage.getItem('mp_snapshots') || '{}'); } catch (e) {}
+  var queue = [];
+  try { queue = JSON.parse(localStorage.getItem('mp_queue') || '[]'); } catch (e) {}
+  var token = sessionStorage.getItem('mp_token') || '';
+  var online = false, applying = false, pushTimers = {};
+
+  function saveCfg() { localStorage.setItem('mp_config', JSON.stringify(cfg)); }
+  function saveState() {
+    localStorage.setItem('mp_revs', JSON.stringify(revs));
+    try { localStorage.setItem('mp_snapshots', JSON.stringify(snapshots)); } catch (e) {}
+    localStorage.setItem('mp_queue', JSON.stringify(queue));
+  }
+  function serverBase() {
+    return cfg.mode === 'client' && cfg.server ? cfg.server.replace(/\/$/, '') : '';
+  }
+  function active() { return cfg.mode === 'client' || cfg.mode === 'server'; }
+  function toast(msg) { if (typeof showToast === 'function') showToast(msg); else console.log(msg); }
+
+  function api(path, body) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    if (cfg.deviceToken) headers['X-Device-Token'] = cfg.deviceToken;
+    return fetch(serverBase() + path, {
+      method: 'POST', headers: headers, body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        return j;
+      });
+    });
+  }
+
+  function idsOf(value) {
+    try {
+      var arr = JSON.parse(value);
+      if (!Array.isArray(arr)) return null;
+      var s = {};
+      arr.forEach(function (x) { if (x && x.id != null) s[String(x.id)] = true; });
+      return s;
+    } catch (e) { return null; }
+  }
+  function deletedIds(key, newValue) {
+    var before = idsOf(snapshots[key] || '[]'), after = idsOf(newValue);
+    if (!before || !after) return [];
+    return Object.keys(before).filter(function (id) { return !after[id]; });
+  }
+
+  function pushKey(key, value, migration) {
+    if (!active() || !token) return Promise.resolve();
+    var deleted = deletedIds(key, value);
+    return api('/api/push', {
+      key: key, value: JSON.parse(value), baseRev: revs[key] || 0,
+      deleted: deleted, migration: !!migration
+    }).then(function (res) {
+      online = true;
+      revs[key] = res.rev;
+      snapshots[key] = JSON.stringify(res.value);
+      // Appliquer le résultat fusionné si différent de l'état local.
+      if (JSON.stringify(res.value) !== value) applyRemote(key, res.value, false);
+      if (res.conflict) toast('🔄 Synchronisation : modification simultanée fusionnée, aucun enregistrement perdu (voir journal serveur).');
+      saveState(); updateBadge();
+    }).catch(function (e) {
+      online = false;
+      if (!queue.some(function (q) { return q.key === key; })) queue.push({ key: key });
+      saveState(); updateBadge();
+      throw e;
+    });
+  }
+
+  function schedulePush(key) {
+    clearTimeout(pushTimers[key]);
+    pushTimers[key] = setTimeout(function () {
+      var v = readLocal(key);
+      if (v != null) pushKey(key, v).catch(function () {});
+    }, 600);
+  }
+
+  function readLocal(key) {
+    if (CNAM_KEYS.indexOf(key) >= 0) {
+      var v = localStorage.getItem(key);
+      if (v != null) return v;
+    }
+    return window.LS ? LS.getItem(key) : null;
+  }
+  function writeLocal(key, valueStr) {
+    applying = true;
+    try {
+      if (CNAM_KEYS.indexOf(key) >= 0) localStorage.setItem(key, valueStr);
+      if (window.LS) LS.setItem(key, valueStr);
+    } finally { applying = false; }
+  }
+
+  function applyRemote(key, value, reload) {
+    var str = JSON.stringify(value);
+    writeLocal(key, str);
+    snapshots[key] = str;
+    saveState();
+    if (reload) maybeReload();
+  }
+
+  var reloadPending = false;
+  function maybeReload() {
+    if (reloadPending) return;
+    var ae = document.activeElement;
+    var editing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+    var modalOpen = Array.prototype.some.call(document.querySelectorAll('[style*="display: flex"],[style*="display:flex"]'),
+      function (el) { return el.id && /modal/i.test(el.id); });
+    if (editing || modalOpen) {
+      toast('🔄 Nouvelles données reçues du cabinet — elles s\'afficheront à la prochaine actualisation.');
+      return;
+    }
+    reloadPending = true;
+    toast('🔄 Données du cabinet mises à jour…');
+    setTimeout(function () { location.reload(); }, 1200);
+  }
+
+  function pull() {
+    if (!active() || !token) return Promise.resolve();
+    return api('/api/pull', revs).then(function (res) {
+      online = true;
+      var changed = false;
+      Object.keys(res.stores || {}).forEach(function (key) {
+        var st = res.stores[key];
+        revs[key] = st.rev;
+        if (JSON.stringify(st.value) !== readLocal(key)) {
+          applyRemote(key, st.value, false);
+          changed = true;
+        } else {
+          snapshots[key] = JSON.stringify(st.value);
+        }
+      });
+      saveState(); updateBadge();
+      if (changed) maybeReload();
+    }).catch(function () { online = false; updateBadge(); });
+  }
+
+  function flushQueue() {
+    if (!queue.length || !token) return;
+    var items = queue.slice(); queue = [];
+    items.forEach(function (q) {
+      var v = readLocal(q.key);
+      if (v != null) pushKey(q.key, v).catch(function () {});
+    });
+  }
+
+  function login(role, password) {
+    return api('/api/login', { role: role, password: password }).then(function (res) {
+      token = res.token;
+      sessionStorage.setItem('mp_token', token);
+      cfg.role = role; saveCfg();
+      return pull().then(flushQueue);
+    });
+  }
+
+  // Intercepter les écritures de l'app.
+  function hookLS() {
+    if (!window.LS || LS.__mpHooked) return;
+    var orig = LS.setItem.bind(LS);
+    LS.setItem = function (k, v) {
+      orig(k, v);
+      if (!applying && active() && SYNC_KEYS.indexOf(k) >= 0) schedulePush(k);
+    };
+    LS.__mpHooked = true;
+  }
+  // Le bordereau CNAM écrit directement dans localStorage (iframe) :
+  // surveillance périodique des clés CNAM pour le poste médecin.
+  var cnamSeen = {};
+  CNAM_KEYS.forEach(function (k) { cnamSeen[k] = localStorage.getItem(k); });
+  setInterval(function () {
+    if (!active() || cfg.role !== 'medecin') return;
+    CNAM_KEYS.forEach(function (k) {
+      var v = localStorage.getItem(k);
+      if (v !== cnamSeen[k]) { cnamSeen[k] = v; if (v != null && !applying) schedulePush(k); }
+    });
+  }, 3000);
+
+  // ---------- interface ----------
+  var badge, panel;
+  function updateBadge() {
+    if (!badge) return;
+    if (!active()) { badge.textContent = '🔄 Multiposte : monoposte'; return; }
+    badge.textContent = online
+      ? '🟢 Cabinet connecté' + (queue.length ? ' (' + queue.length + ' en attente)' : '')
+      : '🔴 Hors-ligne — travail local, resynchronisation auto';
+  }
+  function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
+
+  function buildUI() {
+    badge = el('<button type="button" style="position:fixed;left:14px;bottom:14px;z-index:9600;' +
+      'background:#123a40;color:#fff;border:0;border-radius:999px;padding:9px 14px;font:600 13px Inter,sans-serif;' +
+      'box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer">🔄 Multiposte</button>');
+    badge.onclick = openPanel;
+    document.body.appendChild(badge);
+    updateBadge();
+
+    panel = el('<div style="position:fixed;inset:0;z-index:9700;background:rgba(10,20,35,.55);display:none;' +
+      'align-items:center;justify-content:center;padding:16px">' +
+      '<div style="background:#fff;color:#17303a;border-radius:14px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:22px 24px;font-family:Inter,sans-serif">' +
+      '<h2 style="margin:0 0 6px;font-size:21px">🔄 Multiposte — synchronisation du cabinet</h2>' +
+      '<p style="font-size:14px;line-height:1.6;color:#4a6572">L\'ordinateur du médecin héberge les données. ' +
+      'Le poste secrétaire s\'y connecte par le Wi-Fi ou le câble du cabinet. <b>Aucune donnée ne sort du cabinet.</b></p>' +
+      '<div id="mpBody"></div>' +
+      '<button type="button" id="mpClose" style="margin-top:16px;width:100%;padding:12px;border-radius:10px;border:2px solid #1F6F78;background:transparent;color:#1F6F78;font:600 15px Inter,sans-serif;cursor:pointer">Fermer</button>' +
+      '</div></div>');
+    panel.querySelector('#mpClose').onclick = function () { panel.style.display = 'none'; };
+    document.body.appendChild(panel);
+  }
+
+  function btn(id, label, alt) {
+    return '<button type="button" id="' + id + '" style="width:100%;padding:12px 16px;margin:6px 0;border-radius:10px;cursor:pointer;' +
+      'font:600 15px Inter,sans-serif;border:2px solid #1F6F78;' +
+      (alt ? 'background:transparent;color:#1F6F78' : 'background:#1F6F78;color:#fff') + '">' + label + '</button>';
+  }
+  function input(id, label, ph, type) {
+    return '<label style="display:grid;gap:4px;font-size:13px;font-weight:600;margin:8px 0">' + label +
+      '<input id="' + id + '" type="' + (type || 'text') + '" placeholder="' + ph + '" ' +
+      'style="font:inherit;font-size:16px;padding:10px 14px;border-radius:12px;border:1.5px solid #cfdde2"></label>';
+  }
+
+  function openPanel() {
+    panel.style.display = 'flex';
+    var body = panel.querySelector('#mpBody');
+    body.innerHTML = '<p>Chargement…</p>';
+    fetch('/api/local/status').then(function (r) { return r.json(); }).then(function (st) {
+      renderPanel(st);
+    }).catch(function () { renderPanel(null); });
+  }
+
+  function renderPanel(st) {
+    var body = panel.querySelector('#mpBody');
+    var html = '';
+    if (cfg.mode === 'client') {
+      html += '<div style="background:#e8f6ee;border:1.5px solid #9fd8b5;border-radius:10px;padding:10px 14px;font-size:14px">' +
+        '✅ Ce poste est connecté au cabinet : <b>' + cfg.server + '</b> (rôle : ' + (cfg.role || '?') + ')</div>' +
+        btn('mpSyncNow', '🔄 Synchroniser maintenant') +
+        btn('mpDisconnect', 'Se déconnecter du cabinet (revenir en monoposte)', true) +
+        '<div id="mpMsg"></div>';
+    } else {
+      html += '<h3 style="margin:14px 0 4px">🩺 Sur l\'ordinateur du médecin</h3>';
+      if (st && st.sharing) {
+        html += '<div style="background:#e8f6ee;border:1.5px solid #9fd8b5;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.7">' +
+          '✅ Partage activé.<br>Adresse à donner à la secrétaire : <b>' +
+          (st.ips && st.ips[0] ? st.ips[0] : '?') + ':' + st.port + '</b><br>' +
+          'Code d\'appairage : <b style="font-size:20px;letter-spacing:3px">' + st.pairCode + '</b><br>' +
+          'Postes appairés : ' + st.devices + '</div>' +
+          btn('mpPublish', '📤 Publier / mettre à jour mes données sur le serveur') +
+          btn('mpRegen', '🔑 Générer un nouveau code', true) +
+          btn('mpStopSharing', 'Arrêter le partage', true);
+      } else {
+        html += '<p style="font-size:14px;color:#4a6572">Activez le partage pour que le poste secrétaire puisse se connecter. ' +
+          'Windows demandera d\'autoriser le pare-feu : cliquez « Autoriser ».</p>' +
+          btn('mpStartSharing', '▶️ Activer le partage du cabinet');
+      }
+      html += '<h3 style="margin:18px 0 4px">📋 Sur l\'ordinateur de la secrétaire</h3>' +
+        '<p style="font-size:14px;color:#4a6572">Entrez l\'adresse et le code affichés sur l\'ordinateur du médecin.</p>' +
+        input('mpAddr', 'Adresse du cabinet', '192.168.1.10:8765') +
+        input('mpCode', 'Code d\'appairage (6 chiffres)', '123456') +
+        input('mpPw', 'Mot de passe secrétaire', '••••', 'password') +
+        btn('mpConnect', '🔗 Se connecter au cabinet') +
+        '<div id="mpMsg"></div>';
+    }
+    body.innerHTML = html;
+    var msg = function (t, ok) {
+      var m = body.querySelector('#mpMsg');
+      if (m) m.innerHTML = '<div style="margin-top:10px;border-radius:10px;padding:10px 14px;font-size:14px;' +
+        (ok ? 'background:#e8f6ee;border:1.5px solid #9fd8b5' : 'background:#fdecea;border:1.5px solid #f3b3aa') + '">' + t + '</div>';
+    };
+    var on = function (id, fn) { var e = body.querySelector('#' + id); if (e) e.onclick = fn; };
+
+    on('mpStartSharing', function () { setSharing(true, false); });
+    on('mpStopSharing', function () { setSharing(false, false); });
+    on('mpRegen', function () { setSharing(true, true); });
+    function setSharing(enabled, regen) {
+      fetch('/api/local/sharing', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: enabled, regen: regen }) })
+        .then(function () {
+          cfg.mode = enabled ? 'server' : 'local'; cfg.role = 'medecin'; saveCfg();
+          if (enabled) loginAsMedecin().then(openPanel); else openPanel();
+          updateBadge();
+        }).catch(function (e) { msg('❌ ' + e.message); });
+    }
+    on('mpPublish', function () {
+      loginAsMedecin().then(function () {
+        var keys = SYNC_KEYS.filter(function (k) { return readLocal(k) != null; });
+        return keys.reduce(function (p, k) {
+          return p.then(function () { return pushKey(k, readLocal(k), true); });
+        }, Promise.resolve());
+      }).then(function () { msg('✅ Données publiées sur le serveur du cabinet.', true); })
+        .catch(function (e) { msg('❌ ' + e.message); });
+    });
+    on('mpConnect', function () {
+      var addr = body.querySelector('#mpAddr').value.trim();
+      var code = body.querySelector('#mpCode').value.trim();
+      var pw = body.querySelector('#mpPw').value;
+      if (!addr || !code) return msg('❌ Adresse et code requis.');
+      if (!/^https?:\/\//.test(addr)) addr = 'http://' + addr;
+      cfg = { mode: 'client', server: addr };
+      fetch(addr + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code, name: 'Poste secrétaire' }) })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+        .then(function (j) {
+          cfg.deviceToken = j.deviceToken; saveCfg();
+          return login('secretaire', pw);
+        })
+        .then(function () {
+          msg('✅ Connecté au cabinet. Actualisation…', true);
+          setTimeout(function () { location.reload(); }, 1000);
+        })
+        .catch(function (e) {
+          cfg = {}; saveCfg();
+          msg('❌ ' + e.message + ' — vérifiez l\'adresse, le code, le même Wi-Fi et que l\'ordinateur du médecin est allumé.');
+        });
+    });
+    on('mpSyncNow', function () { pull().then(flushQueue).then(function () { msg('✅ Synchronisation terminée.', true); }); });
+    on('mpDisconnect', function () {
+      if (!confirm('Revenir en monoposte ? Les données locales restent sur ce poste.')) return;
+      cfg = {}; token = ''; sessionStorage.removeItem('mp_token'); saveCfg(); updateBadge(); openPanel();
+    });
+  }
+
+  function loginAsMedecin() {
+    // Le mot de passe médecin est celui de la session en cours : on demande
+    // au serveur une session via le mot de passe par défaut seulement si
+    // aucun mot de passe personnalisé n'existe côté serveur ; sinon l'UI
+    // de connexion de l'app a déjà validé l'utilisateur sur ce poste et
+    // le serveur fait confiance à la boucle locale avec le mot de passe
+    // saisi à l'ouverture (stocké en session par le hook de login).
+    var pw = sessionStorage.getItem('mp_medecin_pw') || '0000';
+    return login('medecin', pw).catch(function () {
+      var p = prompt('Mot de passe médecin (pour la synchronisation) :');
+      if (!p) throw new Error('mot de passe requis');
+      sessionStorage.setItem('mp_medecin_pw', p);
+      return login('medecin', p);
+    });
+  }
+
+  // Capturer le mot de passe médecin saisi à l'écran de connexion de l'app,
+  // pour ouvrir la session serveur sans le redemander.
+  document.addEventListener('click', function (e) {
+    var pwEl = document.getElementById('loginPassword');
+    if (pwEl && pwEl.value && e.target && /connexion|entrer|login/i.test(e.target.textContent || '')) {
+      if ((document.getElementById('roleBtn-medecin') || {}).className &&
+          document.getElementById('roleBtn-medecin').className.indexOf('sel') >= 0) {
+        sessionStorage.setItem('mp_medecin_pw', pwEl.value);
+      }
+    }
+  }, true);
+
+  function init() {
+    hookLS();
+    buildUI();
+    if (active()) {
+      var role = cfg.role || (cfg.mode === 'server' ? 'medecin' : 'secretaire');
+      var start = function () { pull().then(flushQueue); };
+      if (token) start();
+      else if (role === 'medecin') loginAsMedecin().then(start).catch(function () { updateBadge(); });
+      setInterval(function () { pull().then(flushQueue); }, 4000);
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
