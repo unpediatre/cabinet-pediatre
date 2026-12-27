@@ -1,0 +1,59 @@
+name: Build iOS (IPA non signé pour sideloading)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer XcodeGen
+        run: brew install xcodegen librsvg
+
+      - name: Préparer l'app web et les icônes
+        run: |
+          cp app/index.html ios/CabinetPediatrie/index.html
+          cd ios/CabinetPediatrie/Assets.xcassets/AppIcon.appiconset
+          for spec in "20 2" "20 3" "29 2" "29 3" "40 2" "40 3" "60 2" "60 3"; do
+            set -- $spec; px=$(( $1 * $2 ))
+            rsvg-convert -w $px -h $px ../../../../icon.svg -o "icon-$1@$2x.png"
+          done
+          rsvg-convert -w 1024 -h 1024 ../../../../icon.svg -o icon-1024.png
+          ls -l
+
+      - name: Générer le projet Xcode
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Compiler (sans signature)
+        working-directory: ios
+        run: |
+          xcodebuild -project CabinetPediatrie.xcodeproj \
+            -scheme CabinetPediatrie \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Empaqueter l'IPA non signé
+        working-directory: ios
+        run: |
+          APP=$(find build -name "CabinetPediatrie.app" -path "*Release-iphoneos*" | head -1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r CabinetPediatrie.ipa Payload
+          ls -lh CabinetPediatrie.ipa
+
+      - name: Publier l'artefact IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CabinetPediatrie-IPA
+          path: ios/CabinetPediatrie.ipa
