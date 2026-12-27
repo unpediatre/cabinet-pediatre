@@ -24,6 +24,7 @@ Créée par le **Dr Kais Mhiri**, pédiatre à Hammam Sousse, d'abord pour son p
 | **Windows 7/8** | Anciens postes encore en service | Même application, compatibilité étendue (voir limites) |
 | **Android** | Téléphone ou tablette | Hors ligne, zéro permission, monoposte |
 | **macOS** | Intel et Apple Silicon | Application universelle, multiposte possible |
+| **iOS** | iPhone et iPad | Hors ligne, monoposte, installation par sideload (voir limites) |
 | **Web** | Essai rapide | Un seul fichier `app/index.html`, données dans le navigateur |
 
 Les installateurs prêts à l'emploi sont publiés dans les **Releases** de ce dépôt quand ils sont disponibles. Sinon, les sources et scripts de ce dépôt permettent de les reconstruire (voir « Construire »).
@@ -43,6 +44,10 @@ Installez l'APK (installation manuelle, avertissement Android possible : l'APK e
 
 ### macOS
 Décompressez l'archive, glissez **Cabinet Pédiatrie.app** dans Applications. L'application n'est pas notarisée par Apple : au premier lancement, clic droit → **Ouvrir**, ou Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+
+### iOS
+
+L'IPA fourni dans les Releases n'est pas signé par Apple : il s'installe par sideload, par exemple avec AltStore ou SideStore, en le signant avec votre propre identifiant Apple. Avec un identifiant Apple gratuit, la signature expire au bout de 7 jours et l'application doit être re-signée ; un compte développeur payant porte ce délai à un an. Hors ligne et monoposte, comme la version Android : échange avec le cabinet par export/import JSON, et désinstaller l'application efface ses données, pensez aux sauvegardes.
 
 ## Multiposte médecin ↔ secrétaire
 
