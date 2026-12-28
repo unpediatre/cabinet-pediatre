@@ -153,6 +153,49 @@ try:
     check('reprise après coupure, données intactes', ids == ['r2', 'r3', 'r4'], ids)
     code, j = call(LOCAL, '/api/local/status')
     check('partage toujours activé après redémarrage', j['sharing'] is True, j)
+
+    # 13. Régression 1.5.2 — compteur d'appairage exact (bug « 8 postes
+    # appairés » sans appairage réel : chaque reconnexion ajoutait un poste)
+    code, j = call(LOCAL, '/api/local/status')
+    check('compteur exact après 1 appairage', j['devices'] == 1 and len(j['deviceList']) == 1, j)
+    check('liste des postes sans jeton exposé',
+          all('tokenHash' not in d and d['name'] for d in j['deviceList']), j['deviceList'])
+    # Ré-appairage du même poste (même identifiant stable) : compteur inchangé
+    code, j = call(LOCAL, '/api/local/status'); fresh = j['pairCode']
+    code, j = call(REMOTE, '/api/pair', {'code': fresh, 'name': 'Poste secrétaire', 'deviceId': 'poste-test-1'})
+    check('ré-appairage même poste accepté', code == 200 and 'deviceToken' in j, j)
+    device2 = j['deviceToken']
+    code, j = call(LOCAL, '/api/local/status')
+    check('compteur inchangé après ré-appairage', j['devices'] == 1, j['devices'])
+    code, _ = call(REMOTE, '/api/login', {'role': 'secretaire', 'password': '0000'}, device=device)
+    check('ancien jeton remplacé refusé', code == 401, code)
+    code, j = call(REMOTE, '/api/login', {'role': 'secretaire', 'password': '0000'}, device=device2)
+    check('nouveau jeton accepté', code == 200, code)
+    # Deuxième poste réel, puis révocation
+    code, j = call(LOCAL, '/api/local/status'); fresh = j['pairCode']
+    code, j = call(REMOTE, '/api/pair', {'code': fresh, 'name': 'Poste accueil', 'deviceId': 'poste-test-2'})
+    device3 = j['deviceToken']
+    code, j = call(LOCAL, '/api/local/status')
+    check('compteur à 2 avec un vrai deuxième poste', j['devices'] == 2, j['devices'])
+    code, j = call(LOCAL, '/api/local/devices/revoke', {'id': 'poste-test-2'})
+    check('révocation du deuxième poste', code == 200 and j['removed'] == 1 and j['devices'] == 1, j)
+    code, _ = call(REMOTE, '/api/login', {'role': 'secretaire', 'password': '0000'}, device=device3)
+    check('jeton révoqué refusé', code == 401, code)
+    code, _ = call(REMOTE, '/api/local/devices/revoke', {'all': True})
+    check('révocation refusée depuis le réseau', code == 403, code)
+
+    # 14. Migration : 8 appairages fantômes anciens -> 1 poste conservé
+    srv.terminate(); srv.wait(timeout=5)
+    legacy_dir = tempfile.mkdtemp(prefix='cabinet-legacy-')
+    legacy = {'stores': {}, 'sharing': True, 'pairCode': '123456', 'devices': [
+        {'name': 'Poste secrétaire', 'tokenHash': f'hash{i}',
+         'pairedAt': f'2026-12-2{i}T10:00:00+01:00'} for i in range(8)]}
+    with open(os.path.join(legacy_dir, 'cabinet-data.json'), 'w') as f:
+        json.dump(legacy, f)
+    srv = start_server(legacy_dir)
+    code, j = call(LOCAL, '/api/local/status')
+    check('nettoyage migration : 8 fantômes -> 1 poste',
+          j['devices'] == 1 and j['deviceList'][0]['pairedAt'].startswith('2026-12-27'), j)
 finally:
     srv.terminate()
     try: srv.wait(timeout=5)

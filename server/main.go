@@ -36,11 +36,13 @@ var multiposteJS []byte
 // Module Médicaments : base AMM DPM embarquée (référence publique,
 // locale à chaque poste, jamais synchronisée ni mêlée aux données
 // patients). Accessible aux deux rôles.
+//
 //go:embed medicaments.js
 var medicamentsJS []byte
 
 // Choix de l'aspect de l'interface (premier lancement) + icônes Tabler.
 // Couche visuelle uniquement : aucune fonction ni donnée touchée.
+//
 //go:embed aspect.js
 var aspectJS []byte
 
@@ -74,9 +76,16 @@ type Store struct {
 }
 
 type Device struct {
-	Name      string `json:"name"`
-	TokenHash string `json:"tokenHash"`
-	PairedAt  string `json:"pairedAt"`
+	// ID stable généré par le poste client et conservé entre les
+	// reconnexions : ré-appairer le même poste remplace son jeton au
+	// lieu d'ajouter un poste fantôme au compteur (correctif 1.5.2,
+	// compteur « 8 postes appairés » sans aucun appairage réel).
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name"`
+	TokenHash  string `json:"tokenHash"`
+	PairedAt   string `json:"pairedAt"`
+	LastSeenAt string `json:"lastSeenAt,omitempty"`
+	LastIP     string `json:"lastIp,omitempty"`
 }
 
 type DB struct {
@@ -130,6 +139,53 @@ func (s *Server) saveLocked() {
 	if err := os.WriteFile(tmp, b, 0600); err == nil {
 		os.Rename(tmp, s.dataPath)
 	}
+}
+
+// cleanDevicesLocked supprime les appairages fantômes accumulés avant
+// la 1.5.2 : chaque connexion réussie ajoutait un poste, sans
+// déduplication ni révocation, donc les essais répétés du même poste
+// gonflaient le compteur et laissaient des jetons orphelins valides.
+// Règles, sans casser l'appairage réel en cours :
+//   - même ID stable : seul le plus récent est conservé ;
+//   - anciens postes sans ID, même nom : seul le plus récent est
+//     conservé (c'est le jeton que le poste détient après sa dernière
+//     connexion ; un éventuel autre poste du même nom se ré-appaire
+//     en une fois avec le code affiché chez le médecin) ;
+//   - jeton vide ou en double exact : supprimé.
+//
+// Retourne le nombre de postes supprimés. Appeler sous s.mu.
+func (s *Server) cleanDevicesLocked() int {
+	seenID := map[string]bool{}
+	seenName := map[string]bool{}
+	seenHash := map[string]bool{}
+	kept := make([]Device, 0, len(s.db.Devices))
+	removed := 0
+	// Du plus récent au plus ancien : le premier vu gagne.
+	for i := len(s.db.Devices) - 1; i >= 0; i-- {
+		d := s.db.Devices[i]
+		switch {
+		case d.TokenHash == "" || seenHash[d.TokenHash]:
+			removed++
+		case d.ID != "" && seenID[d.ID]:
+			removed++
+		case d.ID == "" && seenName[d.Name]:
+			removed++
+		default:
+			seenHash[d.TokenHash] = true
+			if d.ID != "" {
+				seenID[d.ID] = true
+			} else {
+				seenName[d.Name] = true
+			}
+			kept = append(kept, d)
+		}
+	}
+	// Remettre dans l'ordre chronologique.
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	s.db.Devices = kept
+	return removed
 }
 
 func (s *Server) logJournal(format string, args ...interface{}) {
@@ -356,10 +412,17 @@ func (s *Server) handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 			counts[k] = len(arr)
 		}
 	}
+	list := make([]map[string]string, 0, len(s.db.Devices))
+	for _, d := range s.db.Devices {
+		list = append(list, map[string]string{
+			"id": d.ID, "name": d.Name, "pairedAt": d.PairedAt,
+			"lastSeenAt": d.LastSeenAt, "lastIp": d.LastIP,
+		})
+	}
 	writeJSON(w, 200, map[string]interface{}{
 		"sharing": s.db.Sharing, "pairCode": s.db.PairCode,
 		"ips": localIPs(), "port": port, "counts": counts,
-		"devices": len(s.db.Devices),
+		"devices": len(s.db.Devices), "deviceList": list,
 	})
 }
 
@@ -408,10 +471,49 @@ func (s *Server) gate(next http.Handler) http.Handler {
 	})
 }
 
+// handleRevokeDevice révoque un poste appairé (réservé au poste du
+// médecin, boucle locale) : son jeton cesse immédiatement de
+// fonctionner, le compteur diminue d'autant.
+func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) {
+		writeJSON(w, 403, map[string]string{"error": "réservé à ce poste"})
+		return
+	}
+	var body struct {
+		ID       string `json:"id"`
+		PairedAt string `json:"pairedAt"`
+		All      bool   `json:"all"`
+	}
+	json.NewDecoder(r.Body).Decode(&body)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := len(s.db.Devices)
+	if body.All {
+		s.db.Devices = nil
+	} else {
+		kept := s.db.Devices[:0]
+		for _, d := range s.db.Devices {
+			match := (body.ID != "" && d.ID == body.ID) ||
+				(body.ID == "" && body.PairedAt != "" && d.ID == "" && d.PairedAt == body.PairedAt)
+			if !match {
+				kept = append(kept, d)
+			}
+		}
+		s.db.Devices = kept
+	}
+	removed := before - len(s.db.Devices)
+	if removed > 0 {
+		s.saveLocked()
+		s.logJournal("Poste(s) révoqué(s) par le médecin : %d (restent %d)", removed, len(s.db.Devices))
+	}
+	writeJSON(w, 200, map[string]interface{}{"removed": removed, "devices": len(s.db.Devices)})
+}
+
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Code string `json:"code"`
-		Name string `json:"name"`
+		Code     string `json:"code"`
+		Name     string `json:"name"`
+		DeviceID string `json:"deviceId"`
 	}
 	json.NewDecoder(r.Body).Decode(&body)
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -442,9 +544,34 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "Poste " + host
 	}
-	s.db.Devices = append(s.db.Devices, Device{Name: name, TokenHash: hash(tok), PairedAt: now.Format(time.RFC3339)})
+	// Correctif 1.5.2 : ré-appairer le même poste remplace son jeton,
+	// il ne s'ajoute plus au compteur. Correspondance par ID stable,
+	// ou, pour un ancien poste sans ID, par nom.
+	idx := -1
+	for i, d := range s.db.Devices {
+		if (body.DeviceID != "" && d.ID == body.DeviceID) ||
+			(body.DeviceID != "" && d.ID == "" && d.Name == name) ||
+			(body.DeviceID == "" && d.ID == "" && d.Name == name) {
+			idx = i
+			break
+		}
+	}
+	dev := Device{ID: body.DeviceID, Name: name, TokenHash: hash(tok),
+		PairedAt: now.Format(time.RFC3339), LastSeenAt: now.Format(time.RFC3339), LastIP: host}
+	if idx >= 0 {
+		dev.PairedAt = s.db.Devices[idx].PairedAt // date du premier appairage
+		s.db.Devices[idx] = dev
+		s.logJournal("Poste ré-appairé (jeton remplacé, compteur inchangé): %s (%s)", name, host)
+	} else {
+		s.db.Devices = append(s.db.Devices, dev)
+		s.logJournal("Nouveau poste appairé: %s (%s)", name, host)
+	}
+	// Code à usage unique : régénéré après chaque appairage réussi,
+	// pour qu'un code vu ou noté ne serve pas à appairer un autre poste.
+	n := make([]byte, 3)
+	rand.Read(n)
+	s.db.PairCode = fmt.Sprintf("%06d", (int(n[0])<<16|int(n[1])<<8|int(n[2]))%1000000)
 	s.saveLocked()
-	s.logJournal("Nouveau poste appairé: %s (%s)", name, host)
 	writeJSON(w, 200, map[string]string{"deviceToken": tok})
 }
 
@@ -456,10 +583,18 @@ func (s *Server) deviceOK(r *http.Request) (string, bool) {
 	if tok == "" {
 		return "", false
 	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, d := range s.db.Devices {
+	for i, d := range s.db.Devices {
 		if subtle.ConstantTimeCompare([]byte(hash(tok)), []byte(d.TokenHash)) == 1 {
+			// Dernière activité visible dans le panneau, sauvegarde
+			// limitée à une fois par minute et par poste.
+			if t, err := time.Parse(time.RFC3339, d.LastSeenAt); err != nil || time.Since(t) > time.Minute {
+				s.db.Devices[i].LastSeenAt = time.Now().Format(time.RFC3339)
+				s.db.Devices[i].LastIP = host
+				s.saveLocked()
+			}
 			return d.Name, true
 		}
 	}
@@ -636,6 +771,7 @@ func (s *Server) mux() http.Handler {
 	})
 	m.HandleFunc("/api/local/status", s.handleLocalStatus)
 	m.HandleFunc("/api/local/sharing", s.handleSharing)
+	m.HandleFunc("/api/local/devices/revoke", s.handleRevokeDevice)
 	m.HandleFunc("/api/pair", s.handlePair)
 	m.HandleFunc("/api/login", s.handleLogin)
 	m.HandleFunc("/api/pull", s.handlePull)
@@ -688,6 +824,12 @@ func main() {
 	}
 	if jf, err := os.OpenFile(filepath.Join(dir, "journal.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
 		s.journal = jf
+	}
+	// Nettoyage des appairages fantômes accumulés avant la 1.5.2
+	// (compteur gonflé, jetons orphelins) : voir cleanDevicesLocked.
+	if removed := s.cleanDevicesLocked(); removed > 0 {
+		s.saveLocked()
+		s.logJournal("Nettoyage appairages : %d poste(s) fantôme(s) supprimé(s), %d poste(s) réel(s) conservé(s).", removed, len(s.db.Devices))
 	}
 	// Écoute principale : 0.0.0.0 si le partage est déjà activé, sinon
 	// boucle locale seulement. Le basculement à chaud passe par refreshLAN

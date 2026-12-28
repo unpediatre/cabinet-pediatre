@@ -2660,6 +2660,7 @@ let patients = [];
 // Chargement congés depuis le serveur
 // Chargement depuis le serveur au démarrage
 try { patients = JSON.parse(LS.getItem('pediavax_patients') || '[]'); } catch(e) { patients = []; }
+patients.forEach(p => { if (p && p.id != null) p.id = String(p.id); });
 setTimeout(function () { renderPatientList(patients); updateDashboard(); }, 0);
 let currentPatientId = null;
 let ictere_terme = '38plus', ictere_risque = 'non', ictere_unite = 'heures';
@@ -3603,7 +3604,7 @@ function renderPatientList(list) {
     return;
   }
   container.innerHTML = list.map(p => {
-    const initials = (p.prenom[0] || '') + (p.nom[0] || '');
+    const initials = ((p.prenom || '')[0] || '') + ((p.nom || '')[0] || '');
     const age = p.ddn ? calcAge(p.ddn) : '';
     const codes = p.codes || [];
     const codesHtml = codes.length
@@ -3627,8 +3628,8 @@ function renderPatientList(list) {
 function filterPatientList(query) {
   const q = query.toLowerCase();
   const filtered = q ? patients.filter(p =>
-    p.nom.toLowerCase().includes(q) ||
-    p.prenom.toLowerCase().includes(q) ||
+    (p.nom || '').toLowerCase().includes(q) ||
+    (p.prenom || '').toLowerCase().includes(q) ||
     (p.num && p.num.toLowerCase().includes(q)) ||
     (p.tel && p.tel.toLowerCase().includes(q)) ||
     (p.codes || []).some(c => c.toLowerCase().includes(q))
@@ -3645,8 +3646,8 @@ function searchPatients(query) {
   if (gsm && gsm.value !== query) gsm.value = query;
   if (!q) { renderPatientList(patients); return; }
   const filtered = patients.filter(p =>
-    p.nom.toLowerCase().includes(q) ||
-    p.prenom.toLowerCase().includes(q) ||
+    (p.nom || '').toLowerCase().includes(q) ||
+    (p.prenom || '').toLowerCase().includes(q) ||
     (p.num && p.num.toLowerCase().includes(q)) ||
     (p.tel && p.tel.toLowerCase().includes(q)) ||
     (p.codes || []).some(c => c.toLowerCase().includes(q))
@@ -3670,9 +3671,9 @@ function calcAge(ddn) {
 }
 
 function openFiche(id) {
-  const patient = patients.find(p => p.id === id);
-  if (!patient) return;
-  currentPatientId = id;
+  const patient = patients.find(p => String(p.id) === String(id));
+  if (!patient) { showToast('Fiche introuvable — actualisez la liste des patients.'); return; }
+  currentPatientId = patient.id;
   document.getElementById('fichePatientTitle').textContent = patient.prenom + ' ' + patient.nom;
   document.getElementById('ficheNumDisplay').textContent = patient.num;
 
@@ -8618,7 +8619,8 @@ function secSearch(val) {
       return dates.length ? dates[dates.length - 1] : '—';
     })();
     return `
-    <div class="sec-card">
+    <div class="sec-card" title="Résumé administratif — le dossier médical s'ouvre sur le poste du médecin"
+      onclick="showToast('Résumé administratif : le dossier médical s\\'ouvre sur le poste du médecin.')">
       <div class="sec-card-header">
         <div class="sec-avatar">${initials}</div>
         <div>

@@ -1,6 +1,6 @@
 //go:build windows
 
-// Installateur Cabinet Pédiatrie 1.5.1 (Windows).
+// Installateur Cabinet Pédiatrie 1.5.2 (Windows).
 //
 //   - Windows 10/11 : interface moderne HTML/CSS en WebView2 (comme Tauri),
 //     repli automatique sur l'interface native si le runtime est absent.

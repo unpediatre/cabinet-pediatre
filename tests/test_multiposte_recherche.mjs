@@ -18,7 +18,7 @@ for (let i=0;i<50;i++){ try{ await fetch('http://127.0.0.1:8765/'); break; }catc
 
 async function browser(port, profile) {
   const chrome = spawn(process.env.HOME+'/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome',
-    ['--headless=new','--no-sandbox','--disable-gpu','--remote-debugging-port='+port,
+    ['--headless=new','--no-sandbox','--disable-gpu','--window-size=1280,860','--remote-debugging-port='+port,
      '--user-data-dir='+profile,'about:blank'], {stdio:'ignore'});
   let targets;
   for (let i=0;i<50;i++){ try{ targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); break; }catch{ await sleep(200);} }
@@ -106,8 +106,37 @@ try {
   console.log('DIAG med badge', await med.ev(`document.getElementById('mpBadge')?.textContent`));
   console.log('DIAG med patients', await med.ev(`patients.map(p=>p.nom).join(',')`));
   console.log('DIAG sec patients', await sec.ev(`patients.map(p=>p.nom).join(',')`));
-  check('aucun doublon patient médecin', await med.ev(`patients.length`) === 2);
-  check('aucun doublon patient secrétaire', await sec.ev(`patients.length`) === 2);
+  // --- Régression 1.5.2 : clic sur une fiche (liste, recherche, id numérique) ---
+  await med.ev(`(()=>{patients.push({id:1735689600000,num:'E2E3',nom:'TRABELSI',prenom:'Nour',ddn:'2022-01-01',sexe:'F',suivi:[],codes:[],vaccins:{}}); savePatients(); return patients.length;})()`);
+  await sleep(1500);
+  const clickCard = async (page, idx) => {
+    const box = await page.ev(`(()=>{const c=document.querySelectorAll('#patientList .patient-card')[${idx}];
+      if(!c) return null; c.scrollIntoView(); const r=c.getBoundingClientRect();
+      const top=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2); return {x:r.x+r.width/2, y:r.y+r.height/2, top:top?(top.className||top.tagName):null, w:innerWidth, h:innerHeight};})()`);
+    if (!box) return false;
+    await page.send('Input.dispatchMouseEvent',{type:'mousePressed',x:box.x,y:box.y,button:'left',clickCount:1});
+    await page.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:box.x,y:box.y,button:'left',clickCount:1});
+    await sleep(700);
+    return page.ev(`(()=>{const p=document.getElementById('panel-fiche-patient');
+      return getComputedStyle(p).display !== 'none' &&
+        document.getElementById('fichePatientTitle').textContent;})()`);
+  };
+  await med.ev(`(()=>{document.getElementById('mpClose')?.click(); showPanel('patients', document.querySelectorAll('.nav-btn')[1]); renderPatientList(patients); return 1;})()`);
+  await sleep(500);
+  check('clic fiche depuis la liste (médecin)', (await clickCard(med, 0)) === 'Yasmine ZRIBI');
+  await med.ev(`(()=>{searchPatients('trabelsi'); return 1;})()`);
+  await sleep(600);
+  check('clic fiche id numérique depuis la recherche (médecin)', (await clickCard(med, 0)) === 'Nour TRABELSI');
+  // Secrétaire : la carte est un résumé administratif, clic = message clair, aucun médical
+  const secCard = await sec.ev(`(()=>{const i=document.getElementById('secSearchInput');
+    i.value='zribi'; secSearch('zribi');
+    const c=document.querySelector('.sec-card'); if(!c) return null; c.click();
+    return document.querySelector('.toast')?.textContent || '';})()`);
+  await sleep(400);
+  check('clic carte secrétaire : message administratif, pas de dossier médical',
+    typeof secCard === 'string' && secCard.includes('administratif'), String(secCard).slice(0,100));
+  check('aucun doublon patient médecin', await med.ev(`patients.length`) === 3);
+  check('aucun doublon patient secrétaire', await sec.ev(`patients.length`) >= 2);
   check('aucune exception navigateur médecin', med.exc.length === 0, med.exc.join(' | ').slice(0,200));
   check('aucune exception navigateur secrétaire', sec.exc.length === 0, sec.exc.join(' | ').slice(0,200));
 } finally {

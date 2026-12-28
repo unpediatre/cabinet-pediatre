@@ -17,6 +17,15 @@
   var queue = [];
   try { queue = JSON.parse(localStorage.getItem('mp_queue') || '[]'); } catch (e) {}
   var token = sessionStorage.getItem('mp_token') || '';
+  // Identifiant stable de CE poste (correctif 1.5.2) : conservé même si
+  // la configuration est effacée, pour que le serveur reconnaisse le
+  // même poste à la reconnexion au lieu d'ajouter un poste fantôme.
+  var deviceId = localStorage.getItem('mp_device_id') || '';
+  if (!deviceId) {
+    deviceId = 'poste-' + Date.now().toString(36) + '-' +
+      Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem('mp_device_id', deviceId); } catch (e) {}
+  }
   var online = false, applying = false, pushTimers = {}, syncLoopStarted = false;
 
   function saveCfg() { localStorage.setItem('mp_config', JSON.stringify(cfg)); }
@@ -132,6 +141,11 @@
         // Affectation de la variable globale `let` de l'app ; si le code
         // de l'app n'est pas encore évalué, ReferenceError -> réessai.
         eval(name + ' = JSON.parse(raw)');
+        // Identifiants patients toujours en texte (anciennes fiches
+        // importées à id numérique : la fiche ne s'ouvrait pas au clic).
+        if (key === 'pediavax_patients' && Array.isArray(patients)) {
+          patients.forEach(function (p) { if (p && p.id != null) p.id = String(p.id); });
+        }
         done = true;
       } catch (e) { pendingRefresh = true; }
     });
@@ -294,6 +308,29 @@
       'style="font:inherit;font-size:16px;padding:10px 14px;border-radius:12px;border:1.5px solid #cfdde2"></label>';
   }
 
+  function fmtDate(iso) {
+    if (!iso) return 'jamais';
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString('fr-FR',
+      { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  // Liste visible des postes réellement appairés (correctif 1.5.2) :
+  // nom, date d'appairage, dernière activité, révocation par poste.
+  function deviceListHtml(st) {
+    var list = (st && st.deviceList) || [];
+    if (!list.length) return '<p style="font-size:14px;color:#4a6572;margin:10px 0 0">' +
+      'Aucun poste appairé pour le moment.</p>';
+    return '<div style="margin-top:10px;display:grid;gap:8px">' + list.map(function (d) {
+      return '<div style="border:1.5px solid #cfdde2;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">' +
+        '<b>' + d.name + '</b>' + (d.lastIp ? ' · ' + d.lastIp : '') + '<br>' +
+        '<span style="color:#4a6572">Appairé le ' + fmtDate(d.pairedAt) +
+        ' · dernière activité : ' + fmtDate(d.lastSeenAt) + '</span><br>' +
+        '<button type="button" data-revoke-id="' + (d.id || '') + '" data-revoke-paired="' + (d.pairedAt || '') + '" ' +
+        'style="margin-top:6px;padding:7px 12px;border-radius:8px;border:1.5px solid #c0392b;background:transparent;' +
+        'color:#c0392b;font:600 13px Inter,sans-serif;cursor:pointer">Révoquer ce poste</button></div>';
+    }).join('') + '</div>';
+  }
+
   function openPanel() {
     panel.style.display = 'flex';
     var body = panel.querySelector('#mpBody');
@@ -320,6 +357,7 @@
           (st.ips && st.ips[0] ? st.ips[0] : '?') + ':' + st.port + '</b><br>' +
           'Code d\'appairage : <b style="font-size:20px;letter-spacing:3px">' + st.pairCode + '</b><br>' +
           'Postes appairés : ' + st.devices + '</div>' +
+          deviceListHtml(st) +
           btn('mpPublish', '📤 Publier / mettre à jour mes données sur le serveur') +
           btn('mpRegen', '🔑 Générer un nouveau code', true) +
           btn('mpStopSharing', 'Arrêter le partage', true);
@@ -344,6 +382,16 @@
     };
     var on = function (id, fn) { var e = body.querySelector('#' + id); if (e) e.onclick = fn; };
 
+    Array.prototype.forEach.call(body.querySelectorAll('[data-revoke-id]'), function (b) {
+      b.onclick = function () {
+        if (!confirm('Révoquer ce poste ? Il devra se ré-appairer avec un nouveau code pour se reconnecter.')) return;
+        fetch('/api/local/devices/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: b.getAttribute('data-revoke-id'),
+            pairedAt: b.getAttribute('data-revoke-paired') }) })
+          .then(function () { openPanel(); })
+          .catch(function (e) { msg('❌ ' + e.message); });
+      };
+    });
     on('mpStartSharing', function () { setSharing(true, false); });
     on('mpStopSharing', function () { setSharing(false, false); });
     on('mpRegen', function () { setSharing(true, true); });
@@ -369,23 +417,34 @@
       var addr = body.querySelector('#mpAddr').value.trim();
       var code = body.querySelector('#mpCode').value.trim();
       var pw = body.querySelector('#mpPw').value;
-      if (!addr || !code) return msg('❌ Adresse et code requis.');
+      if (!addr) return msg('❌ Adresse requise.');
       if (!/^https?:\/\//.test(addr)) addr = 'http://' + addr;
-      cfg = { mode: 'client', server: addr };
-      fetch(addr + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: code, name: 'Poste secrétaire' }) })
-        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
-        .then(function (j) {
-          cfg.deviceToken = j.deviceToken; saveCfg();
-          return login('secretaire', pw);
-        })
+      // Correctif 1.5.2 : déjà appairé à ce cabinet -> pas de nouvel
+      // appairage (c'était la source des postes fantômes), simple login.
+      var dejaAppaire = cfg.mode === 'client' && cfg.server === addr && cfg.deviceToken;
+      if (!dejaAppaire && !code) return msg('❌ Code d\'appairage requis (affiché sur l\'ordinateur du médecin).');
+      var pairStep = dejaAppaire ? Promise.resolve()
+        : fetch(addr + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: code, name: 'Poste secrétaire', deviceId: deviceId }) })
+            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+            .then(function (j) {
+              cfg = { mode: 'client', server: addr, deviceToken: j.deviceToken };
+              saveCfg();
+            });
+      pairStep
+        .then(function () { return login('secretaire', pw); })
         .then(function () {
           msg('✅ Connecté au cabinet. Actualisation…', true);
           setTimeout(function () { location.reload(); }, 1000);
         })
         .catch(function (e) {
-          cfg = {}; saveCfg();
-          msg('❌ ' + e.message + ' — vérifiez l\'adresse, le code, le même Wi-Fi et que l\'ordinateur du médecin est allumé.');
+          // Ne pas effacer l'appairage si seul le mot de passe a échoué :
+          // réessayer ne doit pas créer un nouveau poste côté serveur.
+          if (/mot de passe/i.test(e.message || '')) {
+            msg('❌ ' + e.message + ' — poste appairé, corrigez le mot de passe et réessayez, aucun nouvel appairage nécessaire.');
+          } else {
+            msg('❌ ' + e.message + ' — vérifiez l\'adresse, le code, le même Wi-Fi et que l\'ordinateur du médecin est allumé.');
+          }
         });
     });
     on('mpSyncNow', function () { pull().then(flushQueue).then(function () { msg('✅ Synchronisation terminée.', true); }); });
