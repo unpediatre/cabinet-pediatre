@@ -34,7 +34,7 @@ voit immédiatement, et inversement.
       arrête le partage.
 - [ ] Connectez-vous comme médecin (mot de passe par défaut **0000**,
       à changer ensuite dans 🗄️ Données).
-- [ ] Cliquez le bouton **🔄 Multiposte** en bas à gauche, puis
+- [ ] Cliquez le bouton **Multiposte** en bas à droite, puis
       **« Activer le partage du cabinet »**.
 - [ ] Cliquez **« Publier / mettre à jour mes données sur le serveur »**
       pour y déposer vos fiches actuelles (migration, une seule fois).
@@ -139,3 +139,14 @@ continuer (vérifiez qu'aucune synchronisation secrétaire n'est en cours).
 `Desinstaller.exe` dans le dossier d'installation. Les données sont
 conservées par défaut ; leur suppression définitive n'a lieu que si vous
 cochez explicitement la case prévue.
+
+
+## Version 1.5.0 — recherche multiposte corrigée
+
+Si le badge « Cabinet connecté » s'affichait mais que la recherche de
+patient ne trouvait rien sur le poste connecté, c'était un bug corrigé en
+1.5.0 : les données synchronisées arrivaient bien, mais la recherche
+lisait une copie figée au démarrage. Après mise à jour des deux postes en
+1.5.0, la recherche trouve immédiatement les patients créés sur l'autre
+poste, sans recharger. Au premier lancement, choisissez l'aspect de
+l'interface (modifiable ensuite dans Données).

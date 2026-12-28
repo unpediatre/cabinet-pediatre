@@ -15,6 +15,7 @@ Créée par le **Dr Kais Mhiri**, pédiatre à Hammam Sousse, d'abord pour son p
 - **CNAM** : bordereau tiers-payant intégré (fichier `Medecin.txt` et note d'honoraires PDF, consultations ordinaires).
 - **💊 Médicaments** : base des AMM tunisiennes embarquée (voir ci-dessous), recherche par nom commercial ou DCI, formes pédiatriques mises en évidence, insertion dans le traitement prescrit.
 - **Sauvegarde complète en un clic** (export/import JSON), mode sombre, mots de passe médecin et secrétaire modifiables.
+- **Choix de l'aspect dès le premier lancement** (Plat chaleureux, Glass clair, Plat professionnel, Chaleureux pédiatrique), mémorisé par poste et modifiable dans Données, icônes Tabler professionnelles.
 
 ## Versions
 
@@ -34,7 +35,7 @@ Les installateurs prêts à l'emploi sont publiés dans les **Releases** de ce d
 ### Windows 10/11
 1. Téléchargez l'installateur depuis les Releases et lancez-le.
 2. L'exécutable n'est pas signé : Windows SmartScreen peut afficher un avertissement. Cliquez **« Informations complémentaires »** puis **« Exécuter quand même »**.
-3. Au premier lancement, mot de passe par défaut **`0000`** — changez-le immédiatement (menu 🗄️ Données), pour le médecin et la secrétaire.
+3. Au premier lancement, choisissez l'aspect de l'interface, puis connectez-vous : mot de passe par défaut **`0000`** — changez-le immédiatement (menu Données), pour le médecin et la secrétaire. La mise à jour depuis une version précédente se fait en lançant le nouvel installateur : seul le programme est remplacé, données et appairage sont conservés.
 
 ### Windows 7/8
 Même procédure avec l'installateur Windows 7/8. Windows 7 n'a plus de correctifs de sécurité depuis 2020 : gardez ce poste hors d'Internet (le réseau local du cabinet suffit), n'y lisez pas vos e-mails, et migrez vers Windows 10/11 dès que possible, surtout pour le poste médecin.

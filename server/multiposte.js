@@ -17,7 +17,7 @@
   var queue = [];
   try { queue = JSON.parse(localStorage.getItem('mp_queue') || '[]'); } catch (e) {}
   var token = sessionStorage.getItem('mp_token') || '';
-  var online = false, applying = false, pushTimers = {};
+  var online = false, applying = false, pushTimers = {}, syncLoopStarted = false;
 
   function saveCfg() { localStorage.setItem('mp_config', JSON.stringify(cfg)); }
   function saveState() {
@@ -105,12 +105,56 @@
     } finally { applying = false; }
   }
 
+  // CORRECTIF 1.5.0 — cause exacte de « la recherche patient ne marche
+  // pas en multiposte » : l'app charge `patients` (et rendezvous,
+  // rappels, jardins, cliniques) UNE fois en mémoire au démarrage, et
+  // searchPatients()/secSearch() filtrent cette copie mémoire. La
+  // synchronisation écrivait bien les données reçues dans LS, mais ne
+  // rafraîchissait jamais la mémoire : le poste connecté cherchait dans
+  // une liste figée (souvent vide) jusqu'à un rechargement manuel, et
+  // maybeReload() renonçait dès qu'un champ avait le focus — précisément
+  // le champ de recherche. On rafraîchit donc la mémoire et les écrans
+  // à chaque application distante, sans recharger la page.
+  var MEM_VARS = {
+    pediavax_patients: 'patients', mhiri_rdv: 'rendezvous',
+    mhiri_rappels: 'rappels', pediavax_jardins: 'jardins',
+    pediavax_cliniques: 'cliniques'
+  };
+  var pendingRefresh = false;
+  function refreshMemory(keys) {
+    var done = false;
+    (keys || Object.keys(MEM_VARS)).forEach(function (key) {
+      var name = MEM_VARS[key];
+      if (!name) return;
+      var raw = readLocal(key);
+      if (raw == null) return;
+      try {
+        // Affectation de la variable globale `let` de l'app ; si le code
+        // de l'app n'est pas encore évalué, ReferenceError -> réessai.
+        eval(name + ' = JSON.parse(raw)');
+        done = true;
+      } catch (e) { pendingRefresh = true; }
+    });
+    if (!done) return;
+    pendingRefresh = false;
+    try {
+      var gs = document.getElementById('globalSearch');
+      var q = gs && gs.value;
+      if (q && typeof searchPatients === 'function') searchPatients(q);
+      else if (typeof renderPatientList === 'function' && typeof patients !== 'undefined') renderPatientList(patients);
+      var si = document.getElementById('secSearchInput');
+      if (si && si.value && typeof secSearch === 'function') secSearch(si.value);
+      if (typeof updateDashboard === 'function') updateDashboard();
+    } catch (e) {}
+  }
+  setInterval(function () { if (pendingRefresh) refreshMemory(); }, 1000);
+
   function applyRemote(key, value, reload) {
     var str = JSON.stringify(value);
     writeLocal(key, str);
     snapshots[key] = str;
     saveState();
-    if (reload) maybeReload();
+    refreshMemory([key]);
   }
 
   var reloadPending = false;
@@ -145,7 +189,7 @@
         }
       });
       saveState(); updateBadge();
-      if (changed) maybeReload();
+      if (changed) { refreshMemory(); toast('🔄 Données du cabinet à jour.'); }
     }).catch(function () { online = false; updateBadge(); });
   }
 
@@ -162,7 +206,7 @@
     return api('/api/login', { role: role, password: password }).then(function (res) {
       token = res.token;
       sessionStorage.setItem('mp_token', token);
-      cfg.role = role; saveCfg();
+      cfg.role = role; saveCfg(); ensureSyncLoop();
       return pull().then(flushQueue);
     });
   }
@@ -194,6 +238,10 @@
   function updateBadge() {
     if (!badge) return;
     if (!active()) { badge.textContent = '🔄 Multiposte : monoposte'; return; }
+    if (!token) {
+      badge.textContent = '🟠 Multiposte : session à ouvrir — cliquer';
+      return;
+    }
     badge.textContent = online
       ? '🟢 Cabinet connecté' + (queue.length ? ' (' + queue.length + ' en attente)' : '')
       : '🔴 Hors-ligne — travail local, resynchronisation auto';
@@ -303,7 +351,7 @@
       fetch('/api/local/sharing', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: enabled, regen: regen }) })
         .then(function () {
-          cfg.mode = enabled ? 'server' : 'local'; cfg.role = 'medecin'; saveCfg();
+          cfg.mode = enabled ? 'server' : 'local'; cfg.role = 'medecin'; saveCfg(); ensureSyncLoop();
           if (enabled) loginAsMedecin().then(openPanel); else openPanel();
           updateBadge();
         }).catch(function (e) { msg('❌ ' + e.message); });
@@ -365,26 +413,73 @@
 
   // Capturer le mot de passe médecin saisi à l'écran de connexion de l'app,
   // pour ouvrir la session serveur sans le redemander.
-  document.addEventListener('click', function (e) {
+  function captureLoginPw() {
     var pwEl = document.getElementById('loginPassword');
-    if (pwEl && pwEl.value && e.target && /connexion|entrer|login/i.test(e.target.textContent || '')) {
-      if ((document.getElementById('roleBtn-medecin') || {}).className &&
-          document.getElementById('roleBtn-medecin').className.indexOf('sel') >= 0) {
-        sessionStorage.setItem('mp_medecin_pw', pwEl.value);
+    if (!pwEl || !pwEl.value) return;
+    ['medecin', 'secretaire'].forEach(function (role) {
+      var b = document.getElementById('roleBtn-' + role);
+      if (b && b.className.indexOf('sel') >= 0) {
+        sessionStorage.setItem('mp_' + role + '_pw', pwEl.value);
+        // Session serveur ouverte dès la connexion à l'app, puis
+        // synchronisation immédiate (recherche à jour sans attendre).
+        if (active() && (cfg.role === role || !cfg.role)) {
+          login(role, pwEl.value).then(function () { refreshMemory(); updateBadge(); })
+            .catch(function () { updateBadge(); });
+        }
       }
-    }
+    });
+  }
+  document.addEventListener('click', function (e) {
+    if (e.target && /connexion|entrer|login/i.test(e.target.textContent || '')) captureLoginPw();
   }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && document.activeElement &&
+        document.activeElement.id === 'loginPassword') captureLoginPw();
+  }, true);
+
+  // Boucle de synchronisation : démarrée une seule fois, y compris quand
+  // le partage vient d'être activé dans le panneau. CORRECTIF 1.5.0 :
+  // avant, l'intervalle n'était créé qu'au chargement si le multiposte
+  // était déjà actif ; le poste médecin qui activait le partage ne
+  // récupérait donc jamais les créations de la secrétaire avant un
+  // redémarrage complet de l'application.
+  function ensureSyncLoop() {
+    if (syncLoopStarted) return;
+    syncLoopStarted = true;
+    setInterval(function () {
+      if (active() && token) pull().then(flushQueue);
+    }, 4000);
+  }
 
   function init() {
     hookLS();
     buildUI();
-    if (active()) {
+    var begin = function () {
+      if (!active()) { updateBadge(); return; }
       var role = cfg.role || (cfg.mode === 'server' ? 'medecin' : 'secretaire');
       var start = function () { pull().then(flushQueue); };
       if (token) start();
       else if (role === 'medecin') loginAsMedecin().then(start).catch(function () { updateBadge(); });
-      setInterval(function () { pull().then(flushQueue); }, 4000);
-    }
+      else {
+        var pw = sessionStorage.getItem('mp_secretaire_pw');
+        if (pw) login('secretaire', pw).then(start).catch(function () { updateBadge(); });
+        else updateBadge();
+      }
+      ensureSyncLoop();
+    };
+    // Poste médecin : si le partage est déjà activé côté serveur mais que
+    // ce navigateur n'a pas de configuration (nouvelle installation,
+    // profil effacé), se remettre en mode serveur automatiquement —
+    // sinon les données du médecin ne partaient jamais vers la secrétaire.
+    if (!active()) {
+      fetch('/api/local/status').then(function (r) {
+        if (!r.ok) throw new Error('non local');
+        return r.json();
+      }).then(function (st) {
+        if (st && st.sharing) { cfg.mode = 'server'; cfg.role = 'medecin'; saveCfg(); }
+        begin();
+      }).catch(begin);
+    } else begin();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

@@ -39,6 +39,11 @@ var multiposteJS []byte
 //go:embed medicaments.js
 var medicamentsJS []byte
 
+// Choix de l'aspect de l'interface (premier lancement) + icônes Tabler.
+// Couche visuelle uniquement : aucune fonction ni donnée touchée.
+//go:embed aspect.js
+var aspectJS []byte
+
 const port = 8765
 
 // Clés synchronisées (magasins CP_STORES de l'app + mots de passe).
@@ -326,7 +331,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// script (et son </script>) au milieu du bloc appCode, qui devenait
 	// syntaxiquement invalide : aucun gestionnaire de bouton n'était
 	// défini et tous les boutons restaient inactifs.
-	inject := `<script src="/multiposte.js"></script><script src="/medicaments.js"></script>`
+	inject := `<script src="/multiposte.js"></script><script src="/medicaments.js"></script><script src="/aspect.js"></script>`
 	if i := strings.LastIndex(html, "</body>"); i >= 0 {
 		html = html[:i] + inject + html[i:]
 	} else {
@@ -623,6 +628,11 @@ func (s *Server) mux() http.Handler {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(medicamentsJS)
+	})
+	m.HandleFunc("/aspect.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(aspectJS)
 	})
 	m.HandleFunc("/api/local/status", s.handleLocalStatus)
 	m.HandleFunc("/api/local/sharing", s.handleSharing)
