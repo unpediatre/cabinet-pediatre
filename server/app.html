@@ -3611,16 +3611,40 @@ function cpNormalizePatient(p) {
   if (p.id != null) p.id = String(p.id);
   ['num','nom','prenom','ddn','lieu','adresse','tel','cnam','atcds_p','atcds_f',
    'pn','taille_naiss','pc_naiss','sexe','createdAt'].forEach(function (f) {
-    if (p[f] == null) p[f] = ''; else if (typeof p[f] !== 'string') p[f] = String(p[f]);
+    if (p[f] == null) p[f] = '';
+    else if (typeof p[f] === 'number' || typeof p[f] === 'boolean') p[f] = String(p[f]);
+    else if (typeof p[f] !== 'string') p[f] = '';
   });
   if (!Array.isArray(p.suivi)) p.suivi = [];
   p.suivi = p.suivi.filter(function (r) { return r && typeof r === 'object'; });
+  // 1.5.4 — champs de consultation malformés (date numérique, motif en
+  // objet…) : le graphique de croissance plantait sur (date).trim().
+  p.suivi.forEach(function (r) {
+    Object.keys(r).forEach(function (k) {
+      var v = r[k];
+      if (v == null) r[k] = '';
+      else if (typeof v === 'number' || typeof v === 'boolean') r[k] = String(v);
+      else if (typeof v !== 'string') r[k] = '';
+    });
+  });
   if (typeof p.codes === 'string') p.codes = p.codes ? [p.codes] : [];
   if (!Array.isArray(p.codes)) p.codes = [];
   p.codes = p.codes.filter(function (c) { return c != null; }).map(String);
   if (!p.vaccins || typeof p.vaccins !== 'object' || Array.isArray(p.vaccins)) p.vaccins = {};
+  Object.keys(p.vaccins).forEach(function (k) {
+    var v = p.vaccins[k];
+    if (v != null && typeof v !== 'string' && typeof v !== 'boolean') p.vaccins[k] = '';
+  });
   if (!Array.isArray(p.fratrie)) p.fratrie = [];
   p.fratrie = p.fratrie.filter(function (f) { return f && typeof f === 'object'; });
+  p.fratrie.forEach(function (f) {
+    Object.keys(f).forEach(function (k) {
+      var v = f[k];
+      if (v == null) f[k] = '';
+      else if (typeof v === 'number' || typeof v === 'boolean') f[k] = String(v);
+      else if (typeof v !== 'string') f[k] = '';
+    });
+  });
   return p;
 }
 function cpNormalizePatients(list) {

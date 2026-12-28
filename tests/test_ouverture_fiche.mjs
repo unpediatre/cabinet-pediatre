@@ -1,4 +1,4 @@
-// Régression 1.5.3 — ouverture de fiche depuis tous les chemins, fiches
+// Régression 1.5.3/1.5.4 — ouverture de fiche depuis tous les chemins, fiches
 // anciennes importées malformées incluses. Reproduit « quand j'appuie
 // sur une fiche ça ne s'ouvre pas toujours » (après le correctif 1.5.2
 // des identifiants numériques).
@@ -55,6 +55,9 @@ try {
       {id:'old-3',num:3,nom:'SANSUIVI',prenom:'Lina',ddn:'2022-01-10',suivi:null,codes:'Asthme',vaccins:[],fratrie:'x'},
       {id:"a'b",num:'0004',nom:"BEN'ALI",prenom:'Sami',ddn:'02/02/2021',suivi:[null,{date:dd,motif:'Visite'}],codes:[],vaccins:{}},
       {id:'old-5',num:'0005',nom:'VIDE',prenom:'',ddn:'',suivi:'aucune',codes:null,vaccins:null},
+      // 1.5.4 : consultation à date numérique/motif objet (graphique de croissance)
+      {id:'old-6',num:'0006',nom:'CHAMPSBIZARRES',prenom:42,ddn:20200101,tel:12345678,cnam:{x:1},suivi:[{date:20261228,motif:{m:1},examen:['x'],traitement:42,poids:'abc'}],codes:[123,null],vaccins:{bcg:'oui',dtp:[1,2]},fratrie:[null,'x',{nom:'A'}]},
+      {id:'old-7',num:'0007',nom:'DATEISO',prenom:'Nour',ddn:'2024-02-29',suivi:[{date:'2026-12-28',motif:'ISO'}],codes:[],vaccins:{}},
     ];
     patients.forEach(p=>{ if(p.id!=null) p.id=String(p.id); });
     savePatients(); renderPatientList(patients); updateDashboard();
@@ -65,7 +68,7 @@ try {
   const backToList = async () => { await med.ev(`showPanel('patients', null); renderPatientList(patients); 1`); await sleep(300); };
 
   // 1) Liste patients : clic réel sur chaque carte
-  for (const nom of ['COMPLET','ANCIEN','SANSUIVI',"BEN'ALI",'VIDE']) {
+  for (const nom of ['COMPLET','ANCIEN','SANSUIVI',"BEN'ALI",'VIDE','CHAMPSBIZARRES','DATEISO']) {
     await backToList();
     const before = med.exc.length;
     const clicked = await med.ev(`(()=>{const c=[...document.querySelectorAll('#patientList .patient-card')]
