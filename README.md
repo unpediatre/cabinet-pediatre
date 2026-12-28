@@ -28,7 +28,7 @@ Créée par le **Dr Kais Mhiri**, pédiatre à Hammam Sousse, d'abord pour son p
 | **iOS** | iPhone et iPad | Hors ligne, monoposte, installation par sideload (voir limites) |
 | **Web** | Essai rapide | Un seul fichier `app/index.html`, données dans le navigateur |
 
-Les installateurs prêts à l'emploi sont publiés dans les **Releases** de ce dépôt quand ils sont disponibles. Sinon, les sources et scripts de ce dépôt permettent de les reconstruire (voir « Construire »).
+Les installateurs prêts à l'emploi sont publiés dans les **Releases** de ce dépôt quand ils sont disponibles. Version actuelle : **1.5.4** (Windows, Android, macOS, iOS) — correctifs multiposte, choix d'aspect au premier lancement, installateur moderne. Sinon, les sources et scripts de ce dépôt permettent de les reconstruire (voir « Construire »).
 
 ## Installation
 

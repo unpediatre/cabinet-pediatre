@@ -6,13 +6,14 @@ archive zip préservant les permissions d'exécution."""
 import io, os, plistlib, struct, subprocess, sys, zipfile
 from PIL import Image
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.expanduser('~/workspace/cabinet-pediatrie-multiposte')
-SRC = os.path.join(ROOT, 'src')
-OUT = os.path.join(ROOT, 'macos', 'build')
+SRC = os.path.join(REPO, 'server')
+OUT = os.path.join(REPO, 'scripts', 'macos-build')
 GO = os.path.join(ROOT, 'toolchain', 'go', 'bin', 'go')
 ICON = os.path.expanduser('~/workspace/your_files/cabinet-pediatrie-icon-1024.png')
 APP = os.path.join(OUT, 'Cabinet Pédiatrie.app')
-VERSION = '1.2'
+VERSION = '1.5.4'
 
 os.makedirs(OUT, exist_ok=True)
 env = dict(os.environ, CGO_ENABLED='0', GOOS='darwin',
@@ -108,7 +109,7 @@ print('bundle :', APP)
 
 # --- Zip préservant les permissions (indispensable pour l'exécutable) ---
 zip_path = os.path.expanduser(
-    '~/workspace/your_files/CabinetPediatrie-macOS.zip')
+    '~/workspace/your_files/CabinetPediatrie-macOS-1.5.4.zip')
 with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
     for dirpath, _, files in os.walk(APP):
         for fn in files:
