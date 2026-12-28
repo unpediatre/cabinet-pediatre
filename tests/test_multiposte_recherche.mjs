@@ -36,8 +36,8 @@ async function browser(port, profile) {
   return { chrome, send, ev, exc };
 }
 
-const med = await browser(9341, '/tmp/cp-e2e-medecin');
-const sec = await browser(9342, '/tmp/cp-e2e-secretaire');
+const med = await browser(9341, mkdtempSync(join(tmpdir(), 'cp-e2e-medecin-')));
+const sec = await browser(9342, mkdtempSync(join(tmpdir(), 'cp-e2e-secretaire-')));
 try {
   // --- Poste médecin : connexion, partage, création patient ---
   await med.send('Page.navigate',{url:'http://127.0.0.1:8765/'});
@@ -106,6 +106,8 @@ try {
   console.log('DIAG med badge', await med.ev(`document.getElementById('mpBadge')?.textContent`));
   console.log('DIAG med patients', await med.ev(`patients.map(p=>p.nom).join(',')`));
   console.log('DIAG sec patients', await sec.ev(`patients.map(p=>p.nom).join(',')`));
+  check('aucun doublon patient médecin', await med.ev(`patients.length`) === 2);
+  check('aucun doublon patient secrétaire', await sec.ev(`patients.length`) === 2);
   check('aucune exception navigateur médecin', med.exc.length === 0, med.exc.join(' | ').slice(0,200));
   check('aucune exception navigateur secrétaire', sec.exc.length === 0, sec.exc.join(' | ').slice(0,200));
 } finally {
