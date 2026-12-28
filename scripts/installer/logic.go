@@ -7,7 +7,7 @@ import (
 )
 
 // Version livrée par cet installateur.
-const appVersion = "1.5.0"
+const appVersion = "1.5.1"
 
 // variant est renseigné à la compilation (-ldflags -X main.variant=...).
 var variant = "Windows 10/11"

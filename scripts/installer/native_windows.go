@@ -500,17 +500,18 @@ func runNativeUI(eng *engine, uninstall bool) {
 	procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
 
 	title := welcomeTitle(eng.inst, uninstall) + " " + appVersion
+	// Échelle réduite si l'écran est petit : fenêtre et contrôles
+	// tiennent toujours dans la zone de travail visible.
+	work := installerWorkArea()
+	if maxScale := float64(work.W) / 660; u.scale > maxScale {
+		u.scale = maxScale
+	}
+	if maxScale := float64(work.H) / 568; u.scale > maxScale {
+		u.scale = maxScale
+	}
 	winW, winH := u.px(640), u.px(548)
-	screenW, _, _ := procGetSystemMetric.Call(0) // SM_CXSCREEN
-	screenH, _, _ := procGetSystemMetric.Call(1) // SM_CYSCREEN
-	x := (int(screenW) - winW) / 2
-	y := (int(screenH) - winH) / 2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
+	x := work.X + (work.W-winW)/2
+	y := work.Y + (work.H-winH)/2
 	u.hwnd, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(utf16(title))),
 		uintptr(wsCaption|wsSysMenu|wsMinimizeBox),

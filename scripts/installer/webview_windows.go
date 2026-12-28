@@ -30,15 +30,16 @@ func runWebViewUI(eng *engine, uninstall bool) bool {
 	defer os.RemoveAll(dataPath)
 
 	title := welcomeTitle(eng.inst, uninstall) + " — Cabinet Pédiatrie " + appVersion
+	instW, instH := fitInstallerSize(980, 720, scale)
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:    false,
 		DataPath: dataPath,
 		WindowOptions: webview2.WindowOptions{
 			Title:  title,
-			Width:  uint(980 * scale),
-			Height: uint(720 * scale),
+			Width:  uint(instW),
+			Height: uint(instH),
 			IconId: 1, // icône embarquée (rsrc_windows_amd64.syso)
-			Center: true,
+			Center: false,
 		},
 	})
 	if w == nil {
@@ -47,6 +48,7 @@ func runWebViewUI(eng *engine, uninstall bool) bool {
 	defer w.Destroy()
 
 	hwnd := uintptr(w.Window())
+	placeInstallerWindow(hwnd, instW, instH)
 	srv.owner = hwnd
 	if icon := loadWindowIcon(); icon != 0 {
 		procSendMessage.Call(hwnd, wmSetIcon, 1, icon)

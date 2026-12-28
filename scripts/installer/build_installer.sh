@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Construit les deux installateurs Cabinet Pédiatrie 1.5.0 :
+# Construit les deux installateurs Cabinet Pédiatrie 1.5.1 :
 #   dist/CabinetPediatrie-Installation-1.5.0-Windows10-11.exe  (interface WebView2 moderne)
 #   dist/CabinetPediatrie-Installation-1.5.0-Windows7-8.exe    (interface native, Go 1.20)
 #
-# Avant de publier : remplacer app.exe par l'application finale 1.5.0
+# Avant de publier : remplacer app.exe par l'application finale 1.5.1
 # Windows 10/11 et app-win7.exe par sa variante Windows 7/8 (build Go 1.20),
 # puis relancer ce script. (Les fichiers actuels sont des placeholders :
 # copies des app.exe 1.4.0 des installateurs existants.)
@@ -16,7 +16,7 @@ GO120="$TOOLCHAIN/go1.20/bin/go"   # Go 1.20 (dernier compatible Windows 7/8)
 export GOCACHE="${GOCACHE:-$TOOLCHAIN/gocache}"
 export GOFLAGS=-mod=mod
 export GOPROXY="${GOPROXY:-off}"   # dépendances déjà dans le cache de modules
-VERSION=1.5.0
+VERSION=1.5.1
 mkdir -p dist
 
 [ -f app.exe ] || { echo "ERREUR : app.exe introuvable (programme à embarquer)"; exit 1; }

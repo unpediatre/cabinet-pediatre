@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"strconv"
 	"os/exec"
 	"path/filepath"
 )
@@ -25,6 +26,12 @@ func openAppWindow(url, dataDir string) bool {
 			filepath.Join(base, "Google", "Chrome", "Application", "chrome.exe"),
 		)
 	}
+	scale := enableWindowDPI()
+	rect := initialWindowRect(dataDir, scale)
+	// Chrome/Edge attendent des pixels logiques : convertir.
+	if scale > 0 {
+		rect = winRect{X: int(float64(rect.X) / scale), Y: int(float64(rect.Y) / scale), W: int(float64(rect.W) / scale), H: int(float64(rect.H) / scale)}
+	}
 	profile := filepath.Join(dataDir, "fenetre-app")
 	for _, exe := range candidates {
 		if _, err := os.Stat(exe); err != nil {
@@ -33,7 +40,8 @@ func openAppWindow(url, dataDir string) bool {
 		cmd := exec.Command(exe,
 			"--app="+url,
 			"--user-data-dir="+profile,
-			"--window-size=1280,860",
+			"--window-size=" + itoa(rect.W) + "," + itoa(rect.H),
+			"--window-position=" + itoa(rect.X) + "," + itoa(rect.Y),
 			"--no-first-run",
 			"--disable-extensions",
 		)
@@ -45,3 +53,5 @@ func openAppWindow(url, dataDir string) bool {
 	}
 	return false
 }
+
+func itoa(v int) string { return strconv.Itoa(v) }
