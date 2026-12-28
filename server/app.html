@@ -2660,7 +2660,7 @@ let patients = [];
 // Chargement congés depuis le serveur
 // Chargement depuis le serveur au démarrage
 try { patients = JSON.parse(LS.getItem('pediavax_patients') || '[]'); } catch(e) { patients = []; }
-patients.forEach(p => { if (p && p.id != null) p.id = String(p.id); });
+cpNormalizePatients(patients);
 setTimeout(function () { renderPatientList(patients); updateDashboard(); }, 0);
 let currentPatientId = null;
 let ictere_terme = '38plus', ictere_risque = 'non', ictere_unite = 'heures';
@@ -3597,7 +3597,78 @@ function createPatient() {
   showToast('Fiche créée : ' + prenom + ' ' + nom);
 }
 
+
+// CORRECTIF 1.5.3 — « quand j'appuie sur une fiche ça ne s'ouvre pas
+// toujours » : les fiches anciennes importées peuvent avoir des champs
+// malformés (suivi absent ou non-tableau, codes en texte, vaccins en
+// tableau, num numérique, id avec apostrophe…). renderPatientList et
+// renderFiche plantaient alors en silence AVANT l'affichage du panneau :
+// le clic semblait mort, pour certaines fiches seulement. On normalise
+// défensivement à chaque entrée (chargement, liste, ouverture) sans
+// jamais perdre de donnée : un champ malformé devient sa forme vide.
+function cpNormalizePatient(p) {
+  if (!p || typeof p !== 'object') return p;
+  if (p.id != null) p.id = String(p.id);
+  ['num','nom','prenom','ddn','lieu','adresse','tel','cnam','atcds_p','atcds_f',
+   'pn','taille_naiss','pc_naiss','sexe','createdAt'].forEach(function (f) {
+    if (p[f] == null) p[f] = ''; else if (typeof p[f] !== 'string') p[f] = String(p[f]);
+  });
+  if (!Array.isArray(p.suivi)) p.suivi = [];
+  p.suivi = p.suivi.filter(function (r) { return r && typeof r === 'object'; });
+  if (typeof p.codes === 'string') p.codes = p.codes ? [p.codes] : [];
+  if (!Array.isArray(p.codes)) p.codes = [];
+  p.codes = p.codes.filter(function (c) { return c != null; }).map(String);
+  if (!p.vaccins || typeof p.vaccins !== 'object' || Array.isArray(p.vaccins)) p.vaccins = {};
+  if (!Array.isArray(p.fratrie)) p.fratrie = [];
+  p.fratrie = p.fratrie.filter(function (f) { return f && typeof f === 'object'; });
+  return p;
+}
+function cpNormalizePatients(list) {
+  if (Array.isArray(list)) list.forEach(cpNormalizePatient);
+  return list;
+}
+// Diagnostic copiable SANS donnée patient (ni nom, ni identifiant) :
+// version, écran, rôle, type d'erreur, formes de champs rencontrées.
+var cpLastFicheError = '';
+function cpDiagFiche() {
+  var shapes = {};
+  try {
+    (patients || []).forEach(function (p) {
+      if (!p) return;
+      ['suivi','codes','vaccins','fratrie'].forEach(function (f) {
+        var t = Array.isArray(p[f]) ? 'tableau' : typeof p[f];
+        shapes[f + ':' + t] = (shapes[f + ':' + t] || 0) + 1;
+      });
+    });
+  } catch (e) {}
+  var panel = document.querySelector('.panel.active');
+  return 'Cabinet Pédiatrie — diagnostic ouverture fiche\n' +
+    'Écran actif : ' + (panel ? panel.id : '?') + '\n' +
+    'Fiches en mémoire : ' + ((patients || []).length) + '\n' +
+    'Formes de champs : ' + JSON.stringify(shapes) + '\n' +
+    'Dernière erreur : ' + (cpLastFicheError || 'aucune') + '\n' +
+    'Navigateur : ' + navigator.userAgent;
+}
+window.cpDiagFiche = cpDiagFiche;
+function cpCopyDiagFiche() {
+  var txt = cpDiagFiche();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(function () { showToast('Diagnostic copié — collez-le dans le message à Dr Muse.'); });
+  } else { showToast(txt); }
+}
+// Clic délégué sur les cartes patient : l'identifiant voyage en attribut
+// data- (échappé), plus jamais interpolé dans du code onclick — un id
+// contenant une apostrophe cassait le gestionnaire en silence.
+document.addEventListener('click', function (e) {
+  var card = e.target && e.target.closest ? e.target.closest('[data-open-fiche]') : null;
+  if (card) openFiche(card.getAttribute('data-open-fiche'));
+});
+function cpAttrId(id) {
+  return String(id == null ? '' : id).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
 function renderPatientList(list) {
+  cpNormalizePatients(list);
   const container = document.getElementById('patientList');
   if (!list || list.length === 0) {
     container.innerHTML = '<div class="empty-state"><div class="icon">👶</div><p>Aucun patient enregistré.<br>Créez votre première fiche médicale.</p></div>';
@@ -3610,7 +3681,7 @@ function renderPatientList(list) {
     const codesHtml = codes.length
       ? `<div class="patient-codes">${codes.slice(0,4).map(c=>`<span class="patient-code-tag">${c}</span>`).join('')}${codes.length>4?`<span class="patient-code-tag">+${codes.length-4}</span>`:''}</div>`
       : '';
-    return `<div class="patient-card" onclick="openFiche('${p.id}')">
+    return `<div class="patient-card" data-open-fiche="${cpAttrId(p.id)}" role="button" tabindex="0">
       <div class="patient-avatar">${initials.toUpperCase()}</div>
       <div class="patient-info">
         <h3>${p.prenom} ${p.nom}</h3>
@@ -3626,6 +3697,7 @@ function renderPatientList(list) {
 }
 
 function filterPatientList(query) {
+  cpNormalizePatients(patients);
   const q = query.toLowerCase();
   const filtered = q ? patients.filter(p =>
     (p.nom || '').toLowerCase().includes(q) ||
@@ -3638,6 +3710,7 @@ function filterPatientList(query) {
 }
 
 function searchPatients(query) {
+  cpNormalizePatients(patients);
   const q = query.toLowerCase();
   // Sync both search inputs
   const gs = document.getElementById('globalSearch');
@@ -3671,8 +3744,13 @@ function calcAge(ddn) {
 }
 
 function openFiche(id) {
+  cpNormalizePatients(patients);
   const patient = patients.find(p => String(p.id) === String(id));
-  if (!patient) { showToast('Fiche introuvable — actualisez la liste des patients.'); return; }
+  if (!patient) {
+    cpLastFicheError = 'fiche introuvable depuis un clic (liste désynchronisée)';
+    showToast('Fiche introuvable — actualisez la liste des patients.');
+    return;
+  }
   currentPatientId = patient.id;
   document.getElementById('fichePatientTitle').textContent = patient.prenom + ' ' + patient.nom;
   document.getElementById('ficheNumDisplay').textContent = patient.num;
@@ -3714,7 +3792,16 @@ function openFiche(id) {
     }
   }
 
-  renderFiche(patient);
+  try {
+    renderFiche(patient);
+  } catch (err) {
+    cpLastFicheError = 'rendu fiche : ' + (err && err.message ? err.message : err);
+    document.getElementById('ficheContent').innerHTML =
+      '<div style="padding:22px;line-height:1.6">⚠️ Cette fiche n\'a pas pu s\'afficher entièrement. ' +
+      'Vos données ne sont pas perdues.<br><button class="btn btn-outline" style="margin-top:12px" ' +
+      'onclick="cpCopyDiagFiche()">📋 Copier le diagnostic (sans donnée patient)</button></div>';
+    showToast('Fiche affichée partiellement — diagnostic copiable dans la fiche.');
+  }
   showPanel('fiche-patient', null);
 }
 
@@ -5451,6 +5538,7 @@ function renderDeveloppement() {
 // DASHBOARD
 // ══════════════════════════════════════════
 function updateDashboard() {
+  cpNormalizePatients(patients);
   // ── KPIs ──────────────────────────────────────────────────────────────────
   document.getElementById('statPatients').textContent = patients.length;
 
@@ -5634,7 +5722,7 @@ function updateDashboard() {
   el.innerHTML = recent.map(p => {
     const initials = (p.prenom[0]||'')+(p.nom[0]||'');
     const age = p.ddn ? calcAge(p.ddn) : '';
-    return `<div class="patient-card" style="margin-bottom:8px" onclick="openFiche('${p.id}')">
+    return `<div class="patient-card" style="margin-bottom:8px" data-open-fiche="${cpAttrId(p.id)}" role="button" tabindex="0">
       <div class="patient-avatar" style="width:34px;height:34px;font-size:13px">${initials.toUpperCase()}</div>
       <div class="patient-info"><h3 style="font-size:14px">${p.prenom} ${p.nom}</h3><p>${age}</p></div>
       <div class="patient-meta">N° ${p.num}</div>
@@ -5752,7 +5840,7 @@ function renderDashConsultDay(isoDate) {
       const initials = ((p.prenom||'')[0]+(p.nom||'')[0]).toUpperCase();
       const age = p.ddn ? calcAge(p.ddn) : '';
       const motif = r.motif || r.texte || '';
-      return `<div class="dash-consult-item" onclick="openFiche('${p.id}')">
+      return `<div class="dash-consult-item" data-open-fiche="${cpAttrId(p.id)}" role="button" tabindex="0">
         <div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--blue-light),var(--navy));display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:13px;flex-shrink:0">${initials}</div>
         <div style="flex:1;min-width:0">
           <div style="font-weight:600;font-size:14px;color:var(--text)">${p.prenom} ${p.nom}</div>
@@ -8591,6 +8679,7 @@ function applyRole() {
 
 /* ── Recherche secrétaire (par N° fiche, nom, prénom) ── */
 function secSearch(val) {
+  cpNormalizePatients(patients);
   const q   = (val || '').trim().toLowerCase();
   const out = document.getElementById('secResult');
   if (!q) { out.innerHTML = ''; return; }
@@ -8694,6 +8783,7 @@ function docSecTab(tab) {
 }
 
 function docSecSearch(val) {
+  cpNormalizePatients(patients);
   const q   = (val || '').trim().toLowerCase();
   const out = document.getElementById('docSecResult');
   if (!q) { out.innerHTML = ''; return; }
